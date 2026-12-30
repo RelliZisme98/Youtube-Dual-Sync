@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      width: 260px;
+      padding: 12px;
+      margin: 0;
+      background: #181818;
+      color: #f1f1f1;
+    }
+    h3 { margin: 0 0 10px; font-size: 14px; }
+    .row { margin-bottom: 10px; font-size: 13px; }
+    .btns { display: flex; gap: 8px; margin-top: 6px; }
+    button, select {
+      padding: 7px;
+      border: 1px solid #444;
+      border-radius: 6px;
+      background: #272727;
+      color: #fff;
+      font-size: 12px;
+    }
+    button {
+      flex: 1;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    button.active {
+      background: #cc0000;
+      border-color: #ff4444;
+    }
+    select {
+      width: 100%;
+      margin-top: 6px;
+      margin-bottom: 6px;
+    }
+    .divider {
+      border-top: 1px solid #303030;
+      margin: 10px 0;
+    }
+    .hint {
+      font-size: 11px;
+      color: #aaa;
+      line-height: 1.4;
+      margin: 4px 0 6px;
+    }
+    .now-playing {
+      font-size: 12px;
+      color: #8be28b;
+      background: #1f2e1f;
+      border: 1px solid #355c35;
+      border-radius: 6px;
+      padding: 6px 8px;
+      margin-top: 8px;
+      line-height: 1.4;
+      display: none;
+    }
+    .status {
+      font-size: 12px;
+      color: #aaa;
+      margin-top: 8px;
+      line-height: 1.4;
+    }
+  </style>
+</head>
+<body>
+  <h3>YouTube Sync (A &harr; B)</h3>
+
+  <div class="row">
+    <div>Chrome Profile này là:</div>
+    <div class="btns">
+      <button id="btnA">Tài khoản A</button>
+      <button id="btnB">Tài khoản B</button>
+    </div>
+  </div>
+
+  <div class="row">
+    <button id="btnToggle" style="width:100%;">Đang BẬT đồng bộ</button>
+  </div>
+
+  <div class="divider"></div>
+
+  <div class="row">
+    <div id="scanTitle"><strong>Đồng bộ bù video đã xem</strong></div>
+    <div class="hint" id="scanHint">
+      Lấy lịch sử YouTube của tài khoản hiện tại (gồm cả video xem trên điện thoại/TV) rồi gửi sang tài khoản còn lại.
+    </div>
+    <select id="scanDays">
+      <option value="1">Hôm nay</option>
+      <option value="2">2 ngày gần nhất (Hôm nay &amp; Hôm qua)</option>
+      <option value="3">3 ngày gần nhất</option>
+      <option value="7">7 ngày gần nhất</option>
+      <option value="30">Gần đây (tối đa 30 ngày / 30 lần cuộn)</option>
+    </select>
+    <button id="btnScan" style="width:100%; background:#1f4e8c; border-color:#3b7dd8;">Quét lịch sử &amp; gửi sang tài khoản kia</button>
+  </div>
+
+  <div class="now-playing" id="nowPlaying"></div>
+  <div class="status" id="statusText">Đang kiểm tra server...</div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+sync_state.json
+sync_state.json.tmp
+server.log
+__pycache__/
+.idea/
