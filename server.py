@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlparse
 
 HOST = "127.0.0.1"
 PORT = 18765
-IN_FLIGHT_TIMEOUT_SEC = 60
+IN_FLIGHT_TIMEOUT_SEC = 75
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATE_FILE = os.path.join(BASE_DIR, "sync_state.json")
 LOG_FILE = os.path.join(BASE_DIR, "server.log")

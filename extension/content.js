@@ -5,6 +5,7 @@
   let pendingTimer = null;
   let syncPlaybackTimer = null;
   let syncReportedId = null;
+  let syncTabVideoId = null;
   let scanStarted = false;
 
   function safeSendMessage(payload) {
@@ -36,10 +37,14 @@
   function getVideoIdFromUrl() {
     const url = new URL(window.location.href);
     if (url.searchParams.get("yt_sync") === "1") {
-      return { videoId: url.searchParams.get("v"), isSyncedTab: true };
+      const vid = url.searchParams.get("v");
+      if (vid) syncTabVideoId = vid;
+      return { videoId: vid, isSyncedTab: true };
     }
     if (url.pathname === "/watch") {
-      return { videoId: url.searchParams.get("v"), isSyncedTab: false };
+      const vid = url.searchParams.get("v");
+      // YouTube may strip &yt_sync=1 via history.replaceState after page load
+      return { videoId: vid, isSyncedTab: Boolean(vid && vid === syncTabVideoId) };
     }
     if (url.pathname.startsWith("/shorts/")) {
       const parts = url.pathname.split("/").filter(Boolean);
@@ -79,18 +84,55 @@
     badge.textContent = text;
   }
 
+  function isVideoUnavailable() {
+    const errEl = document.querySelector(
+      "yt-playability-error-supported-renderers, ytd-player-error-message-renderer, .ytp-error, #reason.ytd-player-error-message-renderer"
+    );
+    if (!errEl) return false;
+    const text = (errEl.textContent || "").toLowerCase();
+    return (
+      text.includes("video không có sẵn") ||
+      text.includes("video riêng tư") ||
+      text.includes("đã bị xóa") ||
+      text.includes("không còn") ||
+      text.includes("video unavailable") ||
+      text.includes("private video") ||
+      text.includes("has been removed") ||
+      text.includes("deleted video") ||
+      text.includes("this video isn't available")
+    );
+  }
+
   function startSyncedPlaybackMonitor(videoId) {
-    stopSyncedPlaybackMonitor();
     if (!videoId || syncReportedId === videoId) return;
+    if (syncPlaybackTimer && syncTabVideoId === videoId) return;
+    stopSyncedPlaybackMonitor();
+    syncTabVideoId = videoId;
 
     let lastTime = null;
     let watchedSec = 0;
+    let currentVideoEl = null;
+    let ticks = 0;
     showStatusBadge(`▶ Đồng bộ ${videoId}: đang tải player...`);
 
-    syncPlaybackTimer = setInterval(() => {
+    const checkPlayback = () => {
+      ticks += 1;
       const current = getVideoIdFromUrl();
-      if (!current.isSyncedTab || current.videoId !== videoId) {
+      if (current.videoId !== videoId) {
         stopSyncedPlaybackMonitor();
+        return;
+      }
+
+      if (ticks >= 2 && isVideoUnavailable() && syncReportedId !== videoId) {
+        syncReportedId = videoId;
+        stopSyncedPlaybackMonitor();
+        showStatusBadge(`⏭ Bỏ qua ${videoId}: video riêng tư / không có sẵn`);
+        safeSendMessage({
+          type: "VIDEO_PLAYED",
+          videoId,
+          watchedSec: 0,
+          unavailable: true,
+        });
         return;
       }
 
@@ -98,6 +140,13 @@
       if (!video) {
         showStatusBadge(`▶ Đồng bộ ${videoId}: chờ thẻ video...`);
         return;
+      }
+
+      if (currentVideoEl !== video) {
+        currentVideoEl = video;
+        video.addEventListener("timeupdate", checkPlayback);
+        video.addEventListener("playing", checkPlayback);
+        video.addEventListener("ended", checkPlayback);
       }
 
       video.muted = true;
@@ -115,7 +164,7 @@
 
       const curTime = Number(video.currentTime) || 0;
       if (lastTime !== null && !video.paused && video.readyState >= 2 && curTime > lastTime) {
-        watchedSec += Math.min(curTime - lastTime, 2.5);
+        watchedSec += Math.min(curTime - lastTime, 15);
       }
       lastTime = curTime;
       showStatusBadge(
@@ -124,7 +173,7 @@
       );
 
       const doneEnough =
-        watchedSec >= REQUIRED_WATCH_SEC || (video.ended && watchedSec >= 3);
+        watchedSec >= REQUIRED_WATCH_SEC || (video.ended && watchedSec >= 2);
       if (doneEnough && syncReportedId !== videoId) {
         syncReportedId = videoId;
         stopSyncedPlaybackMonitor();
@@ -135,7 +184,10 @@
           watchedSec: Math.round(watchedSec),
         });
       }
-    }, 1000);
+    };
+
+    syncPlaybackTimer = setInterval(checkPlayback, 1000);
+    checkPlayback();
   }
 
   async function scanHistoryPage(maxDays) {

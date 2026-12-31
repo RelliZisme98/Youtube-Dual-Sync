@@ -1,6 +1,6 @@
 const SERVER_URL = "http://127.0.0.1:18765";
 const POLL_ALARM = "yt_dual_sync_poll";
-const PLAY_TIMEOUT_MS = 45000; // Wait up to 45s for real playback confirmation (VIDEO_PLAYED)
+const PLAY_TIMEOUT_MS = 55000; // Wait up to 55s for real playback confirmation (VIDEO_PLAYED)
 
 async function getSettings() {
   const data = await chrome.storage.local.get({
@@ -40,12 +40,32 @@ async function openOrReuseReceiverTab(videoId, existingTabId) {
     try {
       const tab = await chrome.tabs.get(existingTabId);
       if (tab) {
-        await chrome.tabs.update(tab.id, { url, muted: true });
+        await chrome.tabs.update(tab.id, { url, muted: true, active: true });
         return tab.id;
       }
     } catch {
-      // Tab was closed; create a new one below
+      // Tab was closed; create a new popup window below
     }
+  }
+
+  // Open in a small unfocused popup window so it is the ACTIVE tab of its window.
+  // Chrome defers video buffering (readyState=0) on hidden background tabs (active: false),
+  // whereas an active tab inside an unfocused popup window loads & plays normally muted.
+  try {
+    const win = await chrome.windows.create({
+      url,
+      type: "popup",
+      focused: false,
+      width: 360,
+      height: 240,
+    });
+    const tabId = win?.tabs?.[0]?.id;
+    if (tabId) {
+      await chrome.tabs.update(tabId, { muted: true });
+      return tabId;
+    }
+  } catch {
+    // Fallback to normal background tab if popup creation fails
   }
 
   const newTab = await chrome.tabs.create({ url, active: false });
@@ -79,7 +99,8 @@ async function pollNextVideo() {
     if (!res.ok) return;
     const data = await res.json();
     if (!data.videoId) {
-      if (settings.receiverTabId) {
+      // Only close receiver tab when we're not waiting on an in-flight retry
+      if (settings.receiverTabId && !settings.pendingAckVideoId) {
         await closeReceiverTabIfOpen(settings.receiverTabId);
       }
       return;
