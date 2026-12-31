@@ -10,11 +10,13 @@
 
 ## Tính năng chính
 
-- **Đồng bộ 2 chiều tự động (`A ↔ B`):** Xem video thường (`/watch?v=...`) hoặc Shorts (`/shorts/...`) trên Chrome Profile này quá **5 giây**, Profile kia tự mở tab nền (tắt tiếng) phát **~18 giây** để YouTube ghi nhận lịch sử xem rồi tự đóng tab khi hết hàng đợi.
-- **Chống mất video (`in_flight` + `/ack`):** Server chỉ đánh dấu video vào `recent_seen` sau khi tab nền mở đủ 18 giây và extension gửi xác nhận `POST /ack`. Nếu Chrome tắt sớm, đóng tab hoặc mất mạng trước 18 giây, server tự phát lại video đó sau **60 giây**.
-- **Lưu trạng thái bền vững (`sync_state.json`):** Hàng đợi và trạng thái `in_flight` được ghi ra file; tắt máy hoặc tắt trình duyệt không bị mất video chờ đồng bộ bù.
-- **Đồng bộ bù từ điện thoại / TV (`feed/history`):** Trong popup extension, chọn khoảng thời gian (Hôm nay, 2 ngày, 3 ngày, 7 ngày, tối đa 30 ngày / 30 lần cuộn) rồi bấm nút quét để lấy video đã xem trên tài khoản hiện tại gửi sang tài khoản còn lại theo đúng thứ tự **cũ → mới**.
-- **Popup theo dõi trực tiếp:** Hiển thị trạng thái server, hàng đợi `A`/`B`, trạng thái `(+1 đang phát)` khi có video `in_flight`, và khung `▶ Đang phát ngầm` đếm ngược từng giây.
+- **Đồng bộ 2 chiều tự động (`A ↔ B`):** Xem video thường (`/watch?v=...`) hoặc Shorts (`/shorts/...`) trên Chrome Profile này quá **5 giây**, Profile kia tự mở tab nền (tắt tiếng) phát tối thiểu **12 giây thật** (bỏ qua quảng cáo) để YouTube ghi nhận lịch sử xem rồi tự đóng tab khi hết hàng đợi.
+- **Chống mất video (`VIDEO_PLAYED` + `in_flight` + `/ack`):** Trên tab nền `?yt_sync=1`, `content.js` lặp kiểm tra mỗi 1 giây để tắt tiếng + ép `video.play()`, chỉ cộng dồn thời gian khi video chính thực sự đang chạy (`currentTime` tăng, `!video.paused`, không phải `.ad-showing`). Đủ **12 giây** (hoặc hết video ngắn ≥ 3s) mới gửi `VIDEO_PLAYED` để `background.js` gọi `POST /ack`. Nếu quá **45 giây** chưa phát xong, Chrome tắt sớm hoặc mất mạng, server tự phát lại video đó sau **60 giây**.
+- **Lưu trạng thái & log bền vững:** Hàng đợi và `in_flight` lưu vào `sync_state.json`; `server.py` tự ghi log có timestamp trực tiếp vào `server.log` (kể cả khi chạy qua Autostart).
+- **Đồng bộ bù từ điện thoại / TV (`feed/history`):** Chọn khoảng thời gian (nhớ lựa chọn gần nhất: Hôm nay, 2 ngày, 3 ngày, 7 ngày, tối đa 30 ngày / 100 lần cuộn) rồi bấm nút quét. Tab quét mở ở chế độ `active: true` để Chrome không bóp hiệu năng cuộn vô hạn của YouTube, kết hợp 3 cách cuộn (`scrollIntoView`, `window.scrollTo`, `body.scrollTop`) và chỉ dừng khi đủ `maxDays` nhóm ngày hoặc chạm cuối trang (3 lần cuộn liên tiếp không tăng chiều cao).
+- **Hiển thị trạng thái trực tiếp:**
+  - Popup hiển thị kết nối server, hàng đợi `A`/`B`, trạng thái `(+1 đang phát)` khi có video `in_flight`, và khung `▶ Đang phát ngầm` đếm ngược.
+  - Nhãn nổi góc trên bên phải trang YouTube (`#yt-dual-sync-badge`) báo tiến độ cuộn lịch sử và số giây phát thật (`0/12s`).
 - **Tự khởi chạy khi đăng nhập:** Có sẵn script cài đặt cho cả Windows (`setup_windows.bat`) và Ubuntu (`setup_linux.sh`), kèm tùy chọn tự mở sẵn 2 Chrome Profile.
 
 ---
@@ -31,9 +33,9 @@
                                                                   │
 [Chrome Profile B] ◄──(poll mỗi 5s / alarm 30s)────── GET /next?profile=B
         │
-        ├── Mở tab nền tắt tiếng (?yt_sync=1), phát ~18 giây
-        └── Tab vẫn mở đủ 18 giây ───────────────────► POST /ack (đánh dấu xong)
-            (nếu đóng sớm / lỗi mạng: tự phát lại sau 60 giây)
+        ├── Mở tab nền tắt tiếng (?yt_sync=1), phát thật ≥ 12s (bỏ qua quảng cáo)
+        └── Đủ 12s thực tế (VIDEO_PLAYED) ───────────► POST /ack (đánh dấu xong)
+            (quá 45s chưa xong / đóng sớm: server tự phát lại sau 60 giây)
 ```
 
 ### Danh sách endpoint (`server.py`)
@@ -92,7 +94,7 @@ Chỉ cần mở YouTube (hoặc app PWA YouTube gắn với từng Chrome Profi
    - `2 ngày gần nhất (Hôm nay & Hôm qua)`
    - `3 ngày gần nhất`
    - `7 ngày gần nhất`
-   - `Gần đây (tối đa 30 ngày / 30 lần cuộn)` — tự dừng sớm nếu chạm cuối lịch sử hoặc đủ 30 nhóm ngày.
+   - `Gần đây (tối đa 30 ngày / 100 lần cuộn)` — mở tab quét `active: true`, tự dừng sớm nếu chạm cuối lịch sử (3 lần cuộn liên tiếp không tải thêm) hoặc đủ 30 nhóm ngày.
 3. Bấm **Quét lịch sử A → gửi sang B** (hoặc ngược lại).
 
 ### Cách kiểm tra server đang hoạt động

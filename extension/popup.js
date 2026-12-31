@@ -22,13 +22,18 @@ async function render() {
     lastScanResult,
     busyUntil,
     lastSyncedVideoId,
+    savedScanDays,
   } = await chrome.storage.local.get({
     profile: "A",
     enabled: true,
     lastScanResult: null,
     busyUntil: 0,
     lastSyncedVideoId: null,
+    savedScanDays: "1",
   });
+  if (document.activeElement !== scanDays) {
+    scanDays.value = String(savedScanDays);
+  }
 
   const remainSec = Math.ceil((busyUntil - Date.now()) / 1000);
   if (lastSyncedVideoId && remainSec > 0) {
@@ -88,11 +93,16 @@ btnToggle.addEventListener("click", async () => {
   render();
 });
 
+scanDays.addEventListener("change", async () => {
+  await chrome.storage.local.set({ savedScanDays: scanDays.value });
+});
+
 btnScan.addEventListener("click", async () => {
   const { profile } = await chrome.storage.local.get({ profile: "A" });
   btnScan.disabled = true;
   btnScan.textContent = "Đang mở trang lịch sử để quét...";
   const days = Number(scanDays.value) || 1;
+  await chrome.storage.local.set({ savedScanDays: String(days) });
   await chrome.runtime.sendMessage({ type: "SCAN_HISTORY", maxDays: days });
   setTimeout(() => {
     btnScan.disabled = false;

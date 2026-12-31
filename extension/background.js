@@ -1,6 +1,6 @@
 const SERVER_URL = "http://127.0.0.1:18765";
 const POLL_ALARM = "yt_dual_sync_poll";
-const MIN_PLAY_MS = 18000; // Wait 18s per synced video so YouTube records Watch History
+const PLAY_TIMEOUT_MS = 45000; // Wait up to 45s for real playback confirmation (VIDEO_PLAYED)
 
 async function getSettings() {
   const data = await chrome.storage.local.get({
@@ -68,20 +68,9 @@ async function pollNextVideo() {
   if (!settings.enabled) return;
   if (Date.now() < settings.busyUntil) return;
 
-  // Confirm previous video actually stayed open for MIN_PLAY_MS before requesting next
+  // If previous video timed out without VIDEO_PLAYED confirmation, do NOT ack it.
+  // Clear local pending state so the server can retry it after IN_FLIGHT_TIMEOUT_SEC.
   if (settings.pendingAckVideoId) {
-    let tabStillOpen = false;
-    if (settings.receiverTabId) {
-      try {
-        const tab = await chrome.tabs.get(settings.receiverTabId);
-        tabStillOpen = Boolean(tab);
-      } catch {
-        tabStillOpen = false;
-      }
-    }
-    if (tabStillOpen) {
-      await ackVideo(settings.profile, settings.pendingAckVideoId);
-    }
     await chrome.storage.local.set({ pendingAckVideoId: null });
   }
 
@@ -99,11 +88,11 @@ async function pollNextVideo() {
     const tabId = await openOrReuseReceiverTab(data.videoId, settings.receiverTabId);
     await chrome.storage.local.set({
       receiverTabId: tabId,
-      busyUntil: Date.now() + MIN_PLAY_MS,
+      busyUntil: Date.now() + PLAY_TIMEOUT_MS,
       lastSyncedVideoId: data.videoId,
       pendingAckVideoId: data.videoId,
     });
-    setTimeout(pollNextVideo, MIN_PLAY_MS + 500);
+    setTimeout(pollNextVideo, PLAY_TIMEOUT_MS + 500);
   } catch {
     // Local server may not be running; ignore silently
   }
@@ -157,7 +146,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     (async () => {
       const maxDays = Number(msg.maxDays) || 1;
       const url = `https://www.youtube.com/feed/history?yt_sync_scan=1&days=${maxDays}`;
-      const tab = await chrome.tabs.create({ url, active: false });
+      const tab = await chrome.tabs.create({ url, active: true });
       await chrome.storage.local.set({ scanTabId: tab.id });
       sendResponse({ ok: true, tabId: tab.id });
     })();
@@ -195,6 +184,28 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
       }
       sendResponse(result);
+    })();
+    return true;
+  }
+
+  if (msg?.type === "VIDEO_PLAYED" && msg.videoId) {
+    (async () => {
+      const settings = await getSettings();
+      if (!settings.enabled) {
+        sendResponse({ ok: false, reason: "disabled" });
+        return;
+      }
+      if (settings.pendingAckVideoId !== msg.videoId) {
+        sendResponse({ ok: false, reason: "stale_video" });
+        return;
+      }
+      await ackVideo(settings.profile, msg.videoId);
+      await chrome.storage.local.set({
+        pendingAckVideoId: null,
+        busyUntil: 0,
+      });
+      setTimeout(pollNextVideo, 500);
+      sendResponse({ ok: true });
     })();
     return true;
   }

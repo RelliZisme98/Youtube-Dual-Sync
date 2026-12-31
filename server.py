@@ -3,13 +3,28 @@ import os
 import threading
 import time
 from collections import deque
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 HOST = "127.0.0.1"
 PORT = 18765
 IN_FLIGHT_TIMEOUT_SEC = 60
-STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sync_state.json")
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+STATE_FILE = os.path.join(BASE_DIR, "sync_state.json")
+LOG_FILE = os.path.join(BASE_DIR, "server.log")
+log_lock = threading.Lock()
+
+
+def log(msg: str) -> None:
+    line = f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] {msg}"
+    with log_lock:
+        print(line, flush=True)
+        try:
+            with open(LOG_FILE, "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        except Exception:
+            pass
 
 lock = threading.Lock()
 queues = {"A": deque(), "B": deque()}
@@ -35,7 +50,7 @@ def load_state() -> None:
             else:
                 in_flight[p] = None
     except Exception as exc:
-        print(f"[Warn] Khong doc duoc {STATE_FILE}: {exc}")
+        log(f"[Warn] Khong doc duoc {STATE_FILE}: {exc}")
 
 
 def save_state() -> None:
@@ -90,12 +105,12 @@ class SyncHandler(BaseHTTPRequestHandler):
                         current["ts"] = now
                         video_id = current["videoId"]
                         save_state()
-                        print(f"[Retry] -> {profile}: {video_id} (con lai: {len(queues[profile])})")
+                        log(f"[Retry] -> {profile}: {video_id} (con lai: {len(queues[profile])})")
                 elif queues[profile]:
                     video_id = queues[profile].popleft()
                     in_flight[profile] = {"videoId": video_id, "ts": now}
                     save_state()
-                    print(f"[Play] -> {profile}: {video_id} (con lai: {len(queues[profile])})")
+                    log(f"[Play] -> {profile}: {video_id} (con lai: {len(queues[profile])})")
             self._send_json(200, {"videoId": video_id})
             return
 
@@ -147,7 +162,7 @@ class SyncHandler(BaseHTTPRequestHandler):
                     changed = True
                 if changed:
                     save_state()
-                print(f"[Ack] {profile}: {video_id} (done)")
+                log(f"[Ack] {profile}: {video_id} (done)")
             self._send_json(200, {"ok": True})
             return
 
@@ -170,7 +185,7 @@ class SyncHandler(BaseHTTPRequestHandler):
                 if changed:
                     save_state()
             if queued_count:
-                print(f"[Batch] {profile} -> {target}: queued {queued_count} videos (queue {target}: {len(queues[target])})")
+                log(f"[Batch] {profile} -> {target}: queued {queued_count} videos (queue {target}: {len(queues[target])})")
             self._send_json(200, {"ok": True, "queuedCount": queued_count, "queuedFor": target})
             return
 
@@ -191,7 +206,7 @@ class SyncHandler(BaseHTTPRequestHandler):
                 queues[target].append(video_id)
                 queued = True
                 changed = True
-                print(f"[Sync] {profile} -> {target}: queued {video_id} (queue {target}: {len(queues[target])})")
+                log(f"[Sync] {profile} -> {target}: queued {video_id} (queue {target}: {len(queues[target])})")
             if changed:
                 save_state()
 
@@ -204,13 +219,13 @@ class SyncHandler(BaseHTTPRequestHandler):
 def main() -> None:
     load_state()
     server = ThreadingHTTPServer((HOST, PORT), SyncHandler)
-    print(f"YouTube Dual Sync server running at http://{HOST}:{PORT}")
-    print(f"Hang doi da luu: A={len(queues['A'])}, B={len(queues['B'])}")
-    print("Giu cua so nay mo khi dang xem YouTube.")
+    log(f"YouTube Dual Sync server running at http://{HOST}:{PORT}")
+    log(f"Hang doi da luu: A={len(queues['A'])}, B={len(queues['B'])}")
+    log("Giu cua so nay mo khi dang xem YouTube.")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\nServer stopped.")
+        log("Server stopped.")
 
 
 if __name__ == "__main__":

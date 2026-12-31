@@ -1,7 +1,10 @@
 (() => {
   const WATCH_DELAY_MS = 5000;
+  const REQUIRED_WATCH_SEC = 12;
   let lastReportedId = null;
   let pendingTimer = null;
+  let syncPlaybackTimer = null;
+  let syncReportedId = null;
   let scanStarted = false;
 
   function safeSendMessage(payload) {
@@ -45,17 +48,99 @@
     return { videoId: null, isSyncedTab: false };
   }
 
-  function ensureSyncedPlayback() {
-    const video = document.querySelector("video");
-    if (!video) return;
-    video.muted = true;
-    if (video.paused) {
-      video.play().catch(() => {});
+  function stopSyncedPlaybackMonitor() {
+    if (syncPlaybackTimer) {
+      clearInterval(syncPlaybackTimer);
+      syncPlaybackTimer = null;
     }
+  }
+
+  function showStatusBadge(text) {
+    let badge = document.getElementById("yt-dual-sync-badge");
+    if (!badge) {
+      badge = document.createElement("div");
+      badge.id = "yt-dual-sync-badge";
+      badge.style.cssText = [
+        "position: fixed",
+        "top: 68px",
+        "right: 16px",
+        "z-index: 2147483647",
+        "background: rgba(20, 20, 20, 0.92)",
+        "color: #8be28b",
+        "border: 1px solid #355c35",
+        "border-radius: 8px",
+        "padding: 8px 12px",
+        "font: 600 12px/1.4 system-ui, -apple-system, sans-serif",
+        "box-shadow: 0 4px 12px rgba(0,0,0,0.35)",
+        "pointer-events: none",
+      ].join(";");
+      (document.body || document.documentElement).appendChild(badge);
+    }
+    badge.textContent = text;
+  }
+
+  function startSyncedPlaybackMonitor(videoId) {
+    stopSyncedPlaybackMonitor();
+    if (!videoId || syncReportedId === videoId) return;
+
+    let lastTime = null;
+    let watchedSec = 0;
+    showStatusBadge(`▶ Đồng bộ ${videoId}: đang tải player...`);
+
+    syncPlaybackTimer = setInterval(() => {
+      const current = getVideoIdFromUrl();
+      if (!current.isSyncedTab || current.videoId !== videoId) {
+        stopSyncedPlaybackMonitor();
+        return;
+      }
+
+      const video = document.querySelector("video");
+      if (!video) {
+        showStatusBadge(`▶ Đồng bộ ${videoId}: chờ thẻ video...`);
+        return;
+      }
+
+      video.muted = true;
+      if (video.paused && !video.ended) {
+        video.play().catch(() => {});
+      }
+
+      const player = document.querySelector(".html5-video-player");
+      const isAd = Boolean(player && player.classList.contains("ad-showing"));
+      if (isAd) {
+        lastTime = null;
+        showStatusBadge(`▶ Đồng bộ ${videoId}: đang bỏ qua quảng cáo...`);
+        return;
+      }
+
+      const curTime = Number(video.currentTime) || 0;
+      if (lastTime !== null && !video.paused && video.readyState >= 2 && curTime > lastTime) {
+        watchedSec += Math.min(curTime - lastTime, 2.5);
+      }
+      lastTime = curTime;
+      showStatusBadge(
+        `▶ Đồng bộ ${videoId}: ${Math.min(Math.round(watchedSec), REQUIRED_WATCH_SEC)}/${REQUIRED_WATCH_SEC}s` +
+        (video.paused ? " (tạm dừng)" : "")
+      );
+
+      const doneEnough =
+        watchedSec >= REQUIRED_WATCH_SEC || (video.ended && watchedSec >= 3);
+      if (doneEnough && syncReportedId !== videoId) {
+        syncReportedId = videoId;
+        stopSyncedPlaybackMonitor();
+        showStatusBadge(`✅ Đồng bộ xong ${videoId} (${Math.round(watchedSec)}s)`);
+        safeSendMessage({
+          type: "VIDEO_PLAYED",
+          videoId,
+          watchedSec: Math.round(watchedSec),
+        });
+      }
+    }, 1000);
   }
 
   async function scanHistoryPage(maxDays) {
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    showStatusBadge("🔄 Đang đợi YouTube tải lịch sử...");
 
     // Wait for history sections to render
     for (let i = 0; i < 20; i++) {
@@ -66,17 +151,40 @@
       await sleep(500);
     }
 
-    // Scroll down to load more day sections if maxDays > 1
-    const scrollRounds = Math.min(maxDays, 30);
+    // Scroll down to load more day sections
+    const scrollRounds = Math.max(10, Math.min(maxDays * 4, 100));
+    let unchangedCount = 0;
     for (let i = 0; i < scrollRounds; i++) {
       const sections = document.querySelectorAll("ytd-item-section-renderer");
+      const linkCount = document.querySelectorAll(
+        "ytd-item-section-renderer a[href*='/watch?v='], ytd-item-section-renderer a[href*='/shorts/']"
+      ).length;
+      showStatusBadge(
+        `🔄 Đang cuộn ${i + 1}/${scrollRounds} | ${sections.length}/${maxDays} nhóm | ~${linkCount} link`
+      );
+
       if (sections.length >= maxDays) break;
+
       const prevHeight = document.documentElement.scrollHeight;
-      window.scrollTo(0, prevHeight);
-      await sleep(1200);
-      if (document.documentElement.scrollHeight === prevHeight) {
-        // Reached bottom of history or nothing more loaded
-        break;
+      const lastSection = sections[sections.length - 1];
+      if (lastSection) {
+        lastSection.scrollIntoView({ behavior: "instant", block: "end" });
+      }
+      window.scrollTo(0, document.documentElement.scrollHeight);
+      if (document.body) {
+        document.body.scrollTop = document.body.scrollHeight;
+      }
+
+      await sleep(1500);
+      const newHeight = document.documentElement.scrollHeight;
+      if (newHeight === prevHeight) {
+        unchangedCount += 1;
+        if (unchangedCount >= 3) {
+          // Truly reached bottom of history or nothing more loaded after 3 tries
+          break;
+        }
+      } else {
+        unchangedCount = 0;
       }
     }
 
@@ -95,6 +203,7 @@
       }
     }
 
+    showStatusBadge(`✅ Quét xong ${ids.length} video — đang gửi server...`);
     // Reverse so older watched videos play first, newest last
     ids.reverse();
     safeSendMessage({ type: "REPORT_HISTORY_BATCH", videoIds: ids });
@@ -120,10 +229,11 @@
     if (!videoId) return;
 
     if (isSyncedTab) {
-      setTimeout(ensureSyncedPlayback, 1000);
-      setTimeout(ensureSyncedPlayback, 3000);
+      startSyncedPlaybackMonitor(videoId);
       return;
     }
+
+    stopSyncedPlaybackMonitor();
 
     if (videoId === lastReportedId) return;
 
