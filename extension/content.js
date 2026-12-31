@@ -190,9 +190,10 @@
     checkPlayback();
   }
 
-  async function scanHistoryPage(maxDays) {
+  async function scanHistoryPage(maxDays, mode = "sync") {
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-    showStatusBadge("🔄 Đang đợi YouTube tải lịch sử...");
+    const actionLabel = mode === "seed" ? "nạp lọc trùng" : "quét gửi";
+    showStatusBadge(`🔄 Đang đợi YouTube tải lịch sử (${actionLabel})...`);
 
     // Wait for history sections to render
     for (let i = 0; i < 20; i++) {
@@ -255,10 +256,10 @@
       }
     }
 
-    showStatusBadge(`✅ Quét xong ${ids.length} video — đang gửi server...`);
+    showStatusBadge(`✅ Xong ${ids.length} video (${actionLabel}) — đang gửi server...`);
     // Reverse so older watched videos play first, newest last
     ids.reverse();
-    safeSendMessage({ type: "REPORT_HISTORY_BATCH", videoIds: ids });
+    safeSendMessage({ type: "REPORT_HISTORY_BATCH", mode, videoIds: ids });
   }
 
   function handleNavigation() {
@@ -272,7 +273,8 @@
       if (!scanStarted) {
         scanStarted = true;
         const maxDays = Number(url.searchParams.get("days")) || 1;
-        scanHistoryPage(maxDays);
+        const mode = url.searchParams.get("mode") === "seed" ? "seed" : "sync";
+        scanHistoryPage(maxDays, mode);
       }
       return;
     }

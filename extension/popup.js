@@ -2,6 +2,7 @@ const btnA = document.getElementById("btnA");
 const btnB = document.getElementById("btnB");
 const btnToggle = document.getElementById("btnToggle");
 const btnScan = document.getElementById("btnScan");
+const btnSeed = document.getElementById("btnSeed");
 const scanDays = document.getElementById("scanDays");
 const scanHint = document.getElementById("scanHint");
 const nowPlaying = document.getElementById("nowPlaying");
@@ -12,7 +13,11 @@ function otherProfile(profile) {
 }
 
 function getScanButtonLabel(profile) {
-  return `Quét lịch sử ${profile} → gửi sang ${otherProfile(profile)}`;
+  return `2. Quét ${profile} → gửi video mới sang ${otherProfile(profile)}`;
+}
+
+function getSeedButtonLabel(profile) {
+  return `1. Nạp lịch sử ${profile} (chỉ lọc trùng)`;
 }
 
 async function render() {
@@ -49,10 +54,13 @@ async function render() {
   btnToggle.textContent = enabled ? "Đang BẬT đồng bộ" : "Đang TẮT đồng bộ";
   btnToggle.classList.toggle("active", enabled);
   scanHint.textContent =
-    `Lấy video đã xem trên tài khoản ${profile} (gồm cả điện thoại/TV) ` +
-    `để tự phát ngầm & lưu lịch sử bên tài khoản ${target}.`;
+    `Mẹo lọc trùng: Bước 1 chọn 30 ngày để nạp lịch sử ${profile} (không gửi). ` +
+    `Bước 2 chỉ chọn Hôm nay / 2–7 ngày để gửi video mới từ ${profile} sang ${target}.`;
   if (!btnScan.disabled) {
     btnScan.textContent = getScanButtonLabel(profile);
+  }
+  if (!btnSeed.disabled) {
+    btnSeed.textContent = getSeedButtonLabel(profile);
   }
 
   let msg = "";
@@ -68,7 +76,13 @@ async function render() {
 
   if (lastScanResult && Date.now() - lastScanResult.time < 600000) {
     if (lastScanResult.ok) {
-      msg += `\nLần quét gần nhất: tìm thấy ${lastScanResult.foundCount} video, đã thêm ${lastScanResult.queuedCount} video mới vào hàng đợi.`;
+      if (lastScanResult.mode === "seed") {
+        msg +=
+          `\nLần nạp gần nhất: thấy ${lastScanResult.foundCount} video, lưu thêm ${lastScanResult.addedCount} video` +
+          (lastScanResult.prunedCount ? `, loại ${lastScanResult.prunedCount} video trùng khỏi hàng đợi.` : ".");
+      } else {
+        msg += `\nLần quét gần nhất: tìm thấy ${lastScanResult.foundCount} video, đã thêm ${lastScanResult.queuedCount} video mới vào hàng đợi.`;
+      }
     } else {
       msg += `\nQuét thất bại (${lastScanResult.error || "lỗi"}).`;
     }
@@ -97,19 +111,29 @@ scanDays.addEventListener("change", async () => {
   await chrome.storage.local.set({ savedScanDays: scanDays.value });
 });
 
-btnScan.addEventListener("click", async () => {
+async function triggerScan(mode) {
   const { profile } = await chrome.storage.local.get({ profile: "A" });
-  btnScan.disabled = true;
-  btnScan.textContent = "Đang mở trang lịch sử để quét...";
   const days = Number(scanDays.value) || 1;
+  btnScan.disabled = true;
+  btnSeed.disabled = true;
+  if (mode === "seed") {
+    btnSeed.textContent = "Đang mở lịch sử để nạp lọc trùng...";
+  } else {
+    btnScan.textContent = "Đang mở trang lịch sử để quét...";
+  }
   await chrome.storage.local.set({ savedScanDays: String(days) });
-  await chrome.runtime.sendMessage({ type: "SCAN_HISTORY", maxDays: days });
+  await chrome.runtime.sendMessage({ type: "SCAN_HISTORY", maxDays: days, mode });
   setTimeout(() => {
     btnScan.disabled = false;
+    btnSeed.disabled = false;
     btnScan.textContent = getScanButtonLabel(profile);
+    btnSeed.textContent = getSeedButtonLabel(profile);
     render();
   }, 4000);
-});
+}
+
+btnScan.addEventListener("click", () => triggerScan("sync"));
+btnSeed.addEventListener("click", () => triggerScan("seed"));
 
 render();
 setInterval(render, 1000);

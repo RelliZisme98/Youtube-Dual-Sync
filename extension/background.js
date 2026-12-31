@@ -166,7 +166,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.type === "SCAN_HISTORY") {
     (async () => {
       const maxDays = Number(msg.maxDays) || 1;
-      const url = `https://www.youtube.com/feed/history?yt_sync_scan=1&days=${maxDays}`;
+      const mode = msg.mode === "seed" ? "seed" : "sync";
+      const url = `https://www.youtube.com/feed/history?yt_sync_scan=1&days=${maxDays}&mode=${mode}`;
       const tab = await chrome.tabs.create({ url, active: true });
       await chrome.storage.local.set({ scanTabId: tab.id });
       sendResponse({ ok: true, tabId: tab.id });
@@ -178,9 +179,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     (async () => {
       const settings = await getSettings();
       const videoIds = Array.isArray(msg.videoIds) ? msg.videoIds : [];
-      let result = { ok: false, queuedCount: 0, foundCount: videoIds.length };
+      const mode = msg.mode === "seed" ? "seed" : "sync";
+      const endpoint = mode === "seed" ? "/seed" : "/report_batch";
+      let result = { ok: false, mode, queuedCount: 0, foundCount: videoIds.length };
       try {
-        const res = await fetch(`${SERVER_URL}/report_batch`, {
+        const res = await fetch(`${SERVER_URL}${endpoint}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ profile: settings.profile, videoIds }),
@@ -188,12 +191,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const json = await res.json();
         result = {
           ok: Boolean(json.ok),
+          mode,
           queuedCount: json.queuedCount || 0,
+          addedCount: json.addedCount || 0,
+          prunedCount: json.prunedCount || 0,
           foundCount: videoIds.length,
           time: Date.now(),
         };
       } catch {
-        result = { ok: false, error: "server_offline", foundCount: videoIds.length, time: Date.now() };
+        result = { ok: false, mode, error: "server_offline", foundCount: videoIds.length, time: Date.now() };
       }
 
       await chrome.storage.local.set({ lastScanResult: result });

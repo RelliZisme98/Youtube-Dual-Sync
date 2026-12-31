@@ -12,8 +12,11 @@
 
 - **Đồng bộ 2 chiều tự động (`A ↔ B`):** Xem video thường (`/watch?v=...`) hoặc Shorts (`/shorts/...`) trên Chrome Profile này quá **5 giây**, Profile kia tự mở **1 cửa sổ popup nhỏ không cướp focus** (`type: "popup", focused: false`, tắt tiếng) phát tối thiểu **12 giây thật** (bỏ qua quảng cáo) để Chrome không chặn tải media (`readyState=0`) và YouTube ghi nhận lịch sử xem. Tự đóng cửa sổ khi hết hàng đợi.
 - **Chống mất video & chống kẹt (`VIDEO_PLAYED` + `in_flight` + `/ack`):** Trên cửa sổ popup `?yt_sync=1`, `content.js` ghi nhớ `syncTabVideoId` (kể cả khi YouTube xóa `&yt_sync=1` khỏi URL), lắng nghe `timeupdate`/`playing`/`ended`, chỉ cộng dồn khi video chính thực sự chạy (`!video.paused`, không phải `.ad-showing`). Đủ **12 giây** (hoặc hết video ngắn ≥ 2s) mới gửi `VIDEO_PLAYED` để `background.js` gọi `POST /ack`. Gặp video riêng tư/đã xóa/không có sẵn thì tự bỏ qua và `/ack` luôn. Nếu quá **55 giây** chưa xong hoặc đóng sớm, server tự phát lại sau **75 giây**.
-- **Lưu trạng thái & log bền vững:** Hàng đợi và `in_flight` lưu vào `sync_state.json`; `server.py` tự ghi log có timestamp trực tiếp vào `server.log` (kể cả khi chạy qua Autostart).
-- **Đồng bộ bù từ điện thoại / TV (`feed/history`):** Chọn khoảng thời gian (nhớ lựa chọn gần nhất: Hôm nay, 2 ngày, 3 ngày, 7 ngày, tối đa 30 ngày / 100 lần cuộn) rồi bấm nút quét. Tab quét mở ở chế độ `active: true` để Chrome không bóp hiệu năng cuộn vô hạn của YouTube, kết hợp 3 cách cuộn (`scrollIntoView`, `window.scrollTo`, `body.scrollTop`) và chỉ dừng khi đủ `maxDays` nhóm ngày hoặc chạm cuối trang (3 lần cuộn liên tiếp không tăng chiều cao).
+- **Lưu trạng thái & log bền vững:** Hàng đợi, `in_flight` và `recent_seen` (**tối đa 5.000 video/tài khoản**) lưu vào `sync_state.json`; `server.py` tự ghi log có timestamp trực tiếp vào `server.log` (kể cả khi chạy qua Autostart).
+- **Lọc trùng thông minh 2 bước (`POST /seed` + `feed/history`):**
+  - **Bước 1 (`1. Nạp lịch sử A/B`):** Quét lịch sử YouTube thật vào `recent_seen` (chỉ lưu, **không gửi sang bên kia**), đồng thời tự loại ngay các video đã xem trùng khỏi hàng đợi đang chờ (`prunedCount`).
+  - **Bước 2 (`2. Quét A/B → gửi video mới`):** Chỉ đẩy những `videoId` chưa có trong `recent_seen` của tài khoản còn lại.
+  - Tab quét mở ở chế độ `active: true` để Chrome không bóp hiệu năng cuộn vô hạn của YouTube, kết hợp 3 cách cuộn (`scrollIntoView`, `window.scrollTo`, `body.scrollTop`), tối đa 100 lần cuộn và dừng sớm khi đủ `maxDays` nhóm ngày hoặc 3 lần cuộn liên tiếp không tải thêm.
 - **Hiển thị trạng thái trực tiếp:**
   - Popup hiển thị kết nối server, hàng đợi `A`/`B`, trạng thái `(+1 đang phát)` khi có video `in_flight`, và khung `▶ Đang phát ngầm` đếm ngược.
   - Nhãn nổi góc trên bên phải trang YouTube (`#yt-dual-sync-badge`) báo tiến độ cuộn lịch sử và số giây phát thật (`0/12s`).
@@ -45,7 +48,8 @@
 | `GET /next?profile=A\|B` | Lấy video tiếp theo (hoặc phát lại `in_flight` quá 60s) |
 | `POST /report` | Báo 1 video vừa xem từ `A` hoặc `B` |
 | `POST /report_batch` | Báo danh sách video vừa quét từ `feed/history` |
-| `POST /ack` | Xác nhận video đã phát đủ 18s để ghi vào `recent_seen` |
+| `POST /seed` | Chỉ nạp danh sách `videoId` vào `recent_seen` (không gửi sang bên kia) và tự loại trùng khỏi hàng đợi đang chờ |
+| `POST /ack` | Xác nhận video đã phát đủ 12s (hoặc video lỗi) để ghi vào `recent_seen` |
 
 ---
 
@@ -87,15 +91,18 @@
 ### Đồng bộ tự động khi xem trên máy tính
 Chỉ cần mở YouTube (hoặc app PWA YouTube gắn với từng Chrome Profile) và xem bình thường. Khi video/Shorts phát qua **5 giây**, Profile kia sẽ tự mở tab nền tắt tiếng và phát **~18 giây**.
 
-### Đồng bộ bù video đã xem trên điện thoại / TV
-1. Mở popup extension trên Profile của tài khoản đã xem video trên điện thoại/TV.
-2. Chọn khoảng thời gian ở mục **Đồng bộ bù video đã xem**:
-   - `Hôm nay`
-   - `2 ngày gần nhất (Hôm nay & Hôm qua)`
-   - `3 ngày gần nhất`
-   - `7 ngày gần nhất`
-   - `Gần đây (tối đa 30 ngày / 100 lần cuộn)` — mở tab quét `active: true`, tự dừng sớm nếu chạm cuối lịch sử (3 lần cuộn liên tiếp không tải thêm) hoặc đủ 30 nhóm ngày.
-3. Bấm **Quét lịch sử A → gửi sang B** (hoặc ngược lại).
+### Đồng bộ bù video đã xem trên điện thoại / TV (quy tắc 2 bước)
+> **Mẹo lọc trùng chuẩn:** Phạm vi **Bước 1 (Nạp)** luôn nên **lớn hơn** phạm vi **Bước 2 (Gửi)** để tránh phát lại video bên kia từng xem trước đó.
+
+1. **Bước 1 — Nạp lịch sử lọc trùng (làm trên cả A & B):**
+   - Chọn `Gần đây (tối đa 30 ngày / 100 lần cuộn)`.
+   - Bấm **`1. Nạp lịch sử A (chỉ lọc trùng)`** (đợi tab đóng).
+   - Sang Profile B bấm **`1. Nạp lịch sử B (chỉ lọc trùng)`** (đợi tab đóng).
+   - Server tự nạp vào `recent_seen` (tối đa 5.000 video/bên) và gạt sạch video trùng khỏi hàng đợi đang chờ (nếu có).
+2. **Bước 2 — Quét & gửi video mới:**
+   - Chọn phạm vi ngắn hơn: `Hôm nay`, `2 ngày` hoặc `7 ngày`.
+   - Bấm **`2. Quét A → gửi video mới sang B`** (hoặc ngược lại).
+   - Server chỉ xếp hàng những `videoId` chưa có trong `recent_seen` của tài khoản kia.
 
 ### Cách kiểm tra server đang hoạt động
 Mở trình duyệt vào `http://127.0.0.1:18765/status` hoặc chạy:
@@ -124,4 +131,4 @@ Kết quả mẫu:
 
 - **Mỗi Chrome Profile nên giữ cố định 1 email YouTube.** Extension phân biệt theo vai trò **A / B** bạn chọn trong từng Chrome Profile, **không** kiểm tra email đang đăng nhập trên trang YouTube.
 - Nếu lỡ dùng app YouTube PWA trên Ubuntu, hãy kiểm tra shortcut đó gắn với `--profile-directory=...` nào để không nhầm tài khoản.
-- Video được đánh dấu `recent_seen` tối đa **500 video/tài khoản**. Nếu muốn quét đồng bộ lại hoàn toàn từ đầu, hãy tắt server, xóa `sync_state.json` rồi mở lại server.
+- Video được đánh dấu `recent_seen` tối đa **5.000 video/tài khoản**. Nếu muốn quét đồng bộ lại hoàn toàn từ đầu, hãy tắt server, xóa `sync_state.json` rồi mở lại server.

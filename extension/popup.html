@@ -83,18 +83,21 @@
   <div class="divider"></div>
 
   <div class="row">
-    <div id="scanTitle"><strong>Đồng bộ bù video đã xem</strong></div>
+    <div id="scanTitle"><strong>Lịch sử xem (điện thoại / TV / máy tính)</strong></div>
     <div class="hint" id="scanHint">
-      Lấy lịch sử YouTube của tài khoản hiện tại (gồm cả video xem trên điện thoại/TV) rồi gửi sang tài khoản còn lại.
+      Mẹo lọc trùng chuẩn: Bước 1 chọn 30 ngày (chỉ nạp, không gửi).<br />
+      Bước 2 chỉ chọn Hôm nay / 2–7 ngày để gửi video mới sang tài khoản kia.
     </div>
+    <div class="hint" style="margin-bottom:2px;">Phạm vi thời gian quét:</div>
     <select id="scanDays">
-      <option value="1">Hôm nay</option>
+      <option value="1">Hôm nay (nhanh, không cuộn)</option>
       <option value="2">2 ngày gần nhất (Hôm nay &amp; Hôm qua)</option>
       <option value="3">3 ngày gần nhất</option>
       <option value="7">7 ngày gần nhất</option>
       <option value="30">Gần đây (tối đa 30 ngày / 100 lần cuộn)</option>
     </select>
-    <button id="btnScan" style="width:100%; background:#1f4e8c; border-color:#3b7dd8;">Quét lịch sử &amp; gửi sang tài khoản kia</button>
+    <button id="btnSeed" style="width:100%; margin-bottom:6px; background:#2f3b2f; border-color:#4b6b4b;">1. Nạp lịch sử để lọc trùng (không gửi)</button>
+    <button id="btnScan" style="width:100%; background:#1f4e8c; border-color:#3b7dd8;">2. Quét &amp; gửi video mới sang tài khoản kia</button>
   </div>
 
   <div class="now-playing" id="nowPlaying"></div>

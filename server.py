@@ -10,6 +10,7 @@ from urllib.parse import parse_qs, urlparse
 HOST = "127.0.0.1"
 PORT = 18765
 IN_FLIGHT_TIMEOUT_SEC = 75
+RECENT_SEEN_MAXLEN = 5000
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATE_FILE = os.path.join(BASE_DIR, "sync_state.json")
 LOG_FILE = os.path.join(BASE_DIR, "server.log")
@@ -28,7 +29,7 @@ def log(msg: str) -> None:
 
 lock = threading.Lock()
 queues = {"A": deque(), "B": deque()}
-recent_seen = {"A": deque(maxlen=500), "B": deque(maxlen=500)}
+recent_seen = {"A": deque(maxlen=RECENT_SEEN_MAXLEN), "B": deque(maxlen=RECENT_SEEN_MAXLEN)}
 in_flight = {"A": None, "B": None}
 
 
@@ -40,7 +41,9 @@ def load_state() -> None:
             data = json.load(f)
         for p in ("A", "B"):
             queues[p] = deque(data.get("queues", {}).get(p, []))
-            recent_seen[p] = deque(data.get("recent_seen", {}).get(p, []), maxlen=500)
+            recent_seen[p] = deque(
+                data.get("recent_seen", {}).get(p, []), maxlen=RECENT_SEEN_MAXLEN
+            )
             entry = data.get("in_flight", {}).get(p)
             if isinstance(entry, dict) and entry.get("videoId"):
                 in_flight[p] = {
@@ -130,7 +133,7 @@ class SyncHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
-        if parsed.path not in ("/report", "/report_batch", "/ack"):
+        if parsed.path not in ("/report", "/report_batch", "/seed", "/ack"):
             self._send_json(404, {"error": "Not found"})
             return
 
@@ -164,6 +167,42 @@ class SyncHandler(BaseHTTPRequestHandler):
                     save_state()
                 log(f"[Ack] {profile}: {video_id} (done)")
             self._send_json(200, {"ok": True})
+            return
+
+        if parsed.path == "/seed":
+            raw_ids = data.get("videoIds") or []
+            video_ids = [str(v).strip() for v in raw_ids if str(v).strip()]
+            video_id_set = set(video_ids)
+            added_count = 0
+            pruned_count = 0
+            with lock:
+                seen_set = set(recent_seen[profile])
+                for vid in video_ids:
+                    if vid not in seen_set:
+                        recent_seen[profile].append(vid)
+                        seen_set.add(vid)
+                        added_count += 1
+                if queues[profile]:
+                    before = len(queues[profile])
+                    queues[profile] = deque(
+                        v for v in queues[profile] if v not in video_id_set
+                    )
+                    pruned_count = before - len(queues[profile])
+                if added_count or pruned_count:
+                    save_state()
+            log(
+                f"[Seed] {profile}: +{added_count} seen, pruned {pruned_count} from queue {profile} "
+                f"(seen={len(recent_seen[profile])}, queue={len(queues[profile])})"
+            )
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "addedCount": added_count,
+                    "prunedCount": pruned_count,
+                    "seenCount": len(recent_seen[profile]),
+                },
+            )
             return
 
         if parsed.path == "/report_batch":
